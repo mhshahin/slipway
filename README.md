@@ -22,6 +22,10 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
+<p align="center">
+  <img src="docs/images/main-window.png" width="900" alt="Slipway's main window: connection status, traffic and IP addresses on the left, server groups with delay and speed results on the right">
+</p>
+
 Paste a link, press one button, and your whole Mac is on the tunnel. Slipway runs VLESS, VMess, Trojan, Shadowsocks and Hysteria2 servers on [Xray-core](https://github.com/XTLS/Xray-core), and it checks routes and DNS before it calls you connected. After that it keeps checking, repairs the connection when it breaks, and can hold your traffic back if the tunnel drops.
 
 It's a real Mac app: Swift and SwiftUI, no Electron, no Java, no config files to edit. It's free and open source, and everything it needs comes in one download of about 25 MB.
