@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+    inputs:
+      version:
+        description: Version to stamp into the app, without the leading "v"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Test (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-26 }
+          - { arch: x86_64, runner: macos-26-intel }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run tests
+        run: scripts/test.sh
+        env:
+          SLIPWAY_NETWORK_TESTS: "1"
+
+  package:
+    name: Package (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-26 }
+          - { arch: x86_64, runner: macos-26-intel }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the disk image
+        run: |
+          if [[ -n "$RELEASE_VERSION" ]]; then export VERSION="$RELEASE_VERSION"; fi
+          scripts/make-dmg.sh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+      - name: Check the architecture of every binary
+        run: |
+          for binary in MacOS/Slipway Helpers/SlipwayHelper Helpers/xray; do
+            archs="$(lipo -archs "build/Slipway.app/Contents/$binary")"
+            echo "$binary: $archs"
+            [[ "$archs" == "${{ matrix.arch }}" ]]
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Slipway-${{ matrix.arch }}
+          path: |
+            build/Slipway-*.dmg
+            build/Slipway-*.dmg.sha256
+          if-no-files-found: error
+          retention-days: 14

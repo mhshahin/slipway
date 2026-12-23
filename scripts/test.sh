@@ -12,4 +12,4 @@ if [[ -n "${SWIFTPM_CUSTOM_LIBS_DIR:-}" ]]; then
          -Xlinker -rpath -Xlinker "$(xcode-select -p)/Library/Developer/usr/lib")
 fi
 [[ -x "$VENDOR/xray" ]] || "$ROOT/scripts/fetch-core.sh"
-XRAY_BIN="${XRAY_BIN:-$VENDOR/xray}" swift test "${SWIFTPM_FLAGS[@]}" "${flags[@]}" "$@"
+XRAY_BIN="${XRAY_BIN:-$VENDOR/xray}" swift test "${SWIFTPM_FLAGS[@]}" ${flags[@]+"${flags[@]}"} "$@"
