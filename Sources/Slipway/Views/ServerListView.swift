@@ -127,7 +127,10 @@ struct ServerListView: View {
 
     private var list: some View {
         ScrollView {
-            LazyVStack(spacing: 16) {
+            // Keep this the only lazy stack, with one view per row. A lazy stack nested in another
+            // re-estimates its height as rows load, which moves rows under the pointer; the hover
+            // updates that follow can then trigger layout again without end.
+            LazyVStack(spacing: 0) {
                 if isFiltering && visibleProfiles.isEmpty {
                     VStack(spacing: 8) {
                         Text("No matching servers").font(.headline)
@@ -139,11 +142,10 @@ struct ServerListView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 28)
                 } else {
-                    ForEach(model.groups) { group in
-                        let profiles = filtered(group.profiles)
-                        if !profiles.isEmpty || !isFiltering {
-                            groupCard(group, profiles: profiles)
-                        }
+                    ForEach(rows) { row in
+                        rowView(row)
+                            .modifier(CardSegment(isFirst: row.isFirst, isLast: row.isLast))
+                            .padding(.top, row.startsNewCard ? 16 : 0)
                     }
                 }
             }
@@ -154,48 +156,75 @@ struct ServerListView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func groupCard(_ group: ProfileGroup, profiles: [ServerProfile]) -> some View {
-        let expanded = !collapsed.contains(group.id) || isFiltering
-        return LazyVStack(spacing: 0) {
+    /// Every group as consecutive rows: its header, then its servers or a placeholder.
+    private var rows: [ListRow] {
+        var rows: [ListRow] = []
+        for group in model.groups {
+            let profiles = filtered(group.profiles)
+            if profiles.isEmpty && isFiltering { continue }
+            let expanded = !collapsed.contains(group.id) || isFiltering
+            rows.append(ListRow(content: .header(group, count: profiles.count, isExpanded: expanded),
+                                isLast: !expanded, startsNewCard: !rows.isEmpty))
+            guard expanded else { continue }
+            if profiles.isEmpty {
+                rows.append(ListRow(content: .placeholder(group), isLast: true))
+            }
+            for (index, profile) in profiles.enumerated() {
+                rows.append(ListRow(content: .server(profile, groupID: group.id), isLast: index == profiles.count - 1))
+            }
+        }
+        return rows
+    }
+
+    @ViewBuilder
+    private func rowView(_ row: ListRow) -> some View {
+        switch row.content {
+        case .header(let group, let count, let isExpanded):
             GroupHeader(
                 group: group,
-                count: profiles.count,
-                isExpanded: expanded,
+                count: count,
+                isExpanded: isExpanded,
                 toggle: { toggle(group.id) },
                 editSubscription: { editingSubscription = group },
                 shareSubscription: { sharing = .subscription(group) }
             )
-            if expanded {
-                if profiles.isEmpty {
-                    Rectangle().fill(SlipwayTheme.border).frame(height: 1)
-                    if group.isManual {
-                        HStack(spacing: 6) {
-                            Text("Press")
-                            ShortcutKey(title: "⌘V")
-                            Text("to add servers from copied links or subscription URLs.")
-                        }
-                        .font(.system(size: 11))
-                        .foregroundStyle(SlipwayTheme.muted)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 12)
-                    } else {
-                        Text("No servers in this subscription.")
-                            .font(.caption)
-                            .foregroundStyle(SlipwayTheme.muted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(16)
-                    }
-                }
-                ForEach(profiles) { profile in
-                    Rectangle().fill(SlipwayTheme.border).frame(height: 1)
-                    ServerRow(profile: profile, edit: { editing = profile }, share: { sharing = .server(profile) })
-                }
+        case .placeholder(let group):
+            VStack(spacing: 0) {
+                separator
+                placeholder(for: group)
+            }
+        case .server(let profile, _):
+            VStack(spacing: 0) {
+                separator
+                ServerRow(profile: profile, edit: { editing = profile }, share: { sharing = .server(profile) })
             }
         }
-        .background(SlipwayTheme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlipwayTheme.border).allowsHitTesting(false))
+    }
+
+    private var separator: some View {
+        Rectangle().fill(SlipwayTheme.border).frame(height: 1)
+    }
+
+    @ViewBuilder
+    private func placeholder(for group: ProfileGroup) -> some View {
+        if group.isManual {
+            HStack(spacing: 6) {
+                Text("Press")
+                ShortcutKey(title: "⌘V")
+                Text("to add servers from copied links or subscription URLs.")
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(SlipwayTheme.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        } else {
+            Text("No servers in this subscription.")
+                .font(.caption)
+                .foregroundStyle(SlipwayTheme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+        }
     }
 
     private var footer: some View {
@@ -245,6 +274,60 @@ struct ServerListView: View {
 
     private func toggle(_ id: UUID) {
         if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
+    }
+}
+
+private struct ListRow: Identifiable {
+    enum Content {
+        case header(ProfileGroup, count: Int, isExpanded: Bool)
+        case placeholder(ProfileGroup)
+        case server(ServerProfile, groupID: UUID)
+    }
+
+    enum ID: Hashable {
+        case header(UUID)
+        case placeholder(UUID)
+        case server(UUID, groupID: UUID)
+    }
+
+    let content: Content
+    let isLast: Bool
+    var startsNewCard = false
+
+    var id: ID {
+        switch content {
+        case .header(let group, _, _): .header(group.id)
+        case .placeholder(let group): .placeholder(group.id)
+        case .server(let profile, let groupID): .server(profile.id, groupID: groupID)
+        }
+    }
+
+    var isFirst: Bool {
+        if case .header = content { true } else { false }
+    }
+}
+
+/// Draws one row's slice of a group card, so consecutive rows look like a single rounded card.
+private struct CardSegment: ViewModifier {
+    let isFirst: Bool
+    let isLast: Bool
+
+    func body(content: Content) -> some View {
+        let radius: CGFloat = 12
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: isFirst ? radius : 0, bottomLeadingRadius: isLast ? radius : 0,
+            bottomTrailingRadius: isLast ? radius : 0, topTrailingRadius: isFirst ? radius : 0
+        )
+        content
+            .background(SlipwayTheme.card)
+            .overlay {
+                // Push the edges shared with neighbouring rows outside the clip, leaving only the sides.
+                shape.strokeBorder(SlipwayTheme.border)
+                    .padding(.top, isFirst ? 0 : -radius)
+                    .padding(.bottom, isLast ? 0 : -radius)
+                    .allowsHitTesting(false)
+            }
+            .clipShape(shape)
     }
 }
 
