@@ -165,6 +165,7 @@ struct MenuBarContent: View {
         Button("Connect Best Server") { model.connectBest() }
         SettingsLink { Text("Settings…") }
             .keyboardShortcut(",")
+        UpdateCommands(model: model)
         Divider()
         Button("Quit Slipway") { NSApp.terminate(nil) }
             .keyboardShortcut("q")

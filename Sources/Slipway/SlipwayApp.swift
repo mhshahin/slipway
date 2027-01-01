@@ -14,6 +14,7 @@ struct SlipwayApp: App {
         .windowResizability(.contentMinSize)
         .defaultSize(width: 1200, height: 930)
         .commands {
+            CommandGroup(after: .appInfo) { UpdateCommands(model: model) }
             CommandGroup(replacing: .newItem) {}
             CommandGroup(replacing: .pasteboard) { PasteboardCommands(model: model) }
             CommandGroup(replacing: .appTermination) {
@@ -57,6 +58,19 @@ struct SlipwayApp: App {
         alert.addButton(withTitle: "Cancel")
         alert.buttons.first?.hasDestructiveAction = true
         if alert.runModal() == .alertFirstButtonReturn { model.uninstallEverything() }
+    }
+}
+
+struct UpdateCommands: View {
+    let model: AppModel
+
+    var body: some View {
+        Button(model.isCheckingForAppUpdate ? "Checking for Updates…" : "Check for Updates…") {
+            model.checkForAppUpdate()
+        }
+        .disabled(model.isCheckingForAppUpdate)
+        Button("Update All Subscriptions") { model.refreshAllSubscriptions() }
+            .disabled(!model.hasSubscriptions)
     }
 }
 

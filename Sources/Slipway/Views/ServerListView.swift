@@ -13,7 +13,8 @@ struct ServerListView: View {
     @State private var editingSubscription: ProfileGroup?
     @State private var editing: ServerProfile?
     @State private var sharing: ShareItem?
-    @State private var collapsed: Set<UUID> = []
+    @State private var expandedGroups: Set<UUID> = []
+    @State private var collapsedFilteredGroups: Set<UUID> = []
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -32,6 +33,7 @@ struct ServerListView: View {
         }
         .sheet(item: $editing) { profile in EditServerSheet(profile: profile) }
         .sheet(item: $sharing) { item in ShareSheet(item: item) }
+        .onChange(of: isFiltering) { collapsedFilteredGroups.removeAll() }
     }
 
     private var toolbar: some View {
@@ -66,7 +68,15 @@ struct ServerListView: View {
                 Button { model.refreshAllSubscriptions() } label: { Image(systemName: "arrow.triangle.2.circlepath") }
                     .accessibilityLabel("Update all subscriptions")
                     .quickHelp("Update all subscriptions")
-                    .disabled(!model.groups.contains { $0.subscription != nil })
+                    .disabled(!model.hasSubscriptions)
+                Button { setAllGroupsExpanded(false) } label: { Image(systemName: "chevron.up.2") }
+                    .accessibilityLabel("Collapse all groups")
+                    .quickHelp("Collapse all groups")
+                    .disabled(model.groups.isEmpty)
+                Button { setAllGroupsExpanded(true) } label: { Image(systemName: "chevron.down.2") }
+                    .accessibilityLabel("Expand all groups")
+                    .quickHelp("Expand all groups")
+                    .disabled(model.groups.isEmpty)
                 filters
             }
             .buttonStyle(IconButtonStyle())
@@ -162,7 +172,7 @@ struct ServerListView: View {
         for group in model.groups {
             let profiles = filtered(group.profiles)
             if profiles.isEmpty && isFiltering { continue }
-            let expanded = !collapsed.contains(group.id) || isFiltering
+            let expanded = isFiltering ? !collapsedFilteredGroups.contains(group.id) : expandedGroups.contains(group.id)
             rows.append(ListRow(content: .header(group, count: profiles.count, isExpanded: expanded),
                                 isLast: !expanded, startsNewCard: !rows.isEmpty))
             guard expanded else { continue }
@@ -273,7 +283,19 @@ struct ServerListView: View {
     }
 
     private func toggle(_ id: UUID) {
-        if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
+        if isFiltering {
+            if collapsedFilteredGroups.remove(id) == nil { collapsedFilteredGroups.insert(id) }
+        } else {
+            if expandedGroups.remove(id) == nil { expandedGroups.insert(id) }
+        }
+    }
+
+    private func setAllGroupsExpanded(_ expanded: Bool) {
+        if isFiltering {
+            collapsedFilteredGroups = expanded ? [] : Set(model.groups.map(\.id))
+        } else {
+            expandedGroups = expanded ? Set(model.groups.map(\.id)) : []
+        }
     }
 }
 

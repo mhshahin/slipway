@@ -64,6 +64,7 @@ final class AppModel {
     private(set) var appMemory: UInt64?
     private(set) var coreMemory: UInt64?
     private(set) var refreshingGroups: Set<UUID> = []
+    private(set) var isCheckingForAppUpdate = false
     /// Stable Xray releases on GitHub, newest first.
     private(set) var coreReleases: [String] = []
     private(set) var maintenanceMessage: String?
@@ -137,6 +138,7 @@ final class AppModel {
     }
 
     var allProfiles: [ServerProfile] { groups.flatMap(\.profiles) }
+    var hasSubscriptions: Bool { groups.contains { $0.subscription != nil } }
 
     var favouriteProfiles: [ServerProfile] { preferences.favouriteProfileIDs.compactMap(profile(withID:)) }
     var failoverCandidates: [ServerProfile] {
@@ -735,6 +737,47 @@ final class AppModel {
         }
     }
 
+    func checkForAppUpdate(automatically: Bool = false) {
+        guard !isCheckingForAppUpdate else { return }
+        guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              AppRelease.isAppVersion(version) else {
+            if !automatically { showAppUpdateAlert("Couldn’t read this copy of Slipway’s version.") }
+            return
+        }
+        isCheckingForAppUpdate = true
+        Task {
+            defer { isCheckingForAppUpdate = false }
+            do {
+                let release = try await AppRelease.latest()
+                if release.isNewer(than: version) {
+                    if automatically {
+                        show("Slipway \(release.version) is available. Choose Check for Updates from the Slipway menu.", isError: false)
+                    } else {
+                        showAppUpdateAlert("Slipway \(release.version) is available.",
+                                           detail: "You’re running Slipway \(version). Open the release page to download the update.",
+                                           release: release)
+                    }
+                } else if !automatically {
+                    showAppUpdateAlert("Slipway is up to date.", detail: "You’re running Slipway \(version).")
+                }
+            } catch {
+                if !automatically { showAppUpdateAlert("Couldn’t check for updates.", detail: error.localizedDescription) }
+            }
+        }
+    }
+
+    private func showAppUpdateAlert(_ title: String, detail: String = "", release: AppRelease? = nil) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        if release != nil { alert.addButton(withTitle: "Open Release Page") }
+        alert.addButton(withTitle: release == nil ? "OK" : "Later")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn, let release {
+            NSWorkspace.shared.open(release.page)
+        }
+    }
+
     var installedCores: [String] { helperStatus?.installedCores ?? [] }
 
     /// Installed versions plus recent releases, newest first.
@@ -818,6 +861,7 @@ final class AppModel {
 
     private func startup() async {
         refreshLoginStatus()
+        checkForAppUpdate(automatically: true)
         await pollStatus()
         if connectionState == .connected {
             wantsConnection = true
