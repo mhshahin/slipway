@@ -144,17 +144,28 @@ public enum SubscriptionFetcher {
     public static func fetch(_ url: URL) async throws -> FetchedSubscription {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
-        request.setValue("Slipway/\(version)", forHTTPHeaderField: "User-Agent")
+        let userAgent = "Slipway/\(version)"
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
 
         let configuration = URLSessionConfiguration.ephemeral
         configuration.tlsMinimumSupportedProtocolVersion = .TLSv12
         let session = URLSession(configuration: configuration)
         defer { session.finishTasksAndInvalidate() }
 
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        let data: Data
+        let http: HTTPURLResponse
+        do {
+            let (body, response) = try await session.data(for: request)
+            guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            data = body
+            http = response
+        } catch let error as URLError where error.code == .networkConnectionLost || error.code == .timedOut {
+            try Task.checkCancellation()
+            guard let retry = try await SubscriptionRetry.fetch(url, userAgent: userAgent) else { throw error }
+            (data, http) = retry
+        }
         guard http.statusCode == 200 else { throw ValidationError("The provider answered with HTTP \(http.statusCode).") }
-        guard data.count <= 8 * 1024 * 1024 else { throw ValidationError("The subscription is too large.") }
+        guard data.count <= SubscriptionRetry.maxBodySize else { throw ValidationError("The subscription is too large.") }
 
         let decoded = SubscriptionDecoder.decode(data)
         guard !decoded.profiles.isEmpty else { throw ValidationError("The subscription has no supported configs.") }
